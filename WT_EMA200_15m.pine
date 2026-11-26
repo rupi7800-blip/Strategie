@@ -1,0 +1,64 @@
+//@version=5
+// Strategia: WaveTrend (LazyBear) + filtro di tendenza EMA 200 + uscite con ATR
+// Mercato consigliato: ETHUSDT (Binance) - timeframe 15 minuti
+// Studio a scopo didattico: NON è un consiglio finanziario. Provare prima in demo.
+strategy("WT + EMA200 + ATR [15m]", shorttitle="WT_EMA_ATR", overlay=true,
+     initial_capital=1000, default_qty_type=strategy.percent_of_equity, default_qty_value=20,
+     commission_type=strategy.commission.percent, commission_value=0.06, slippage=2,
+     pyramiding=0, process_orders_on_close=true)
+
+// ---------- Parametri WaveTrend (originali LazyBear) ----------
+n1       = input.int(10, "Lunghezza canale")
+n2       = input.int(21, "Lunghezza media")
+obLevel2 = input.int(53, "Ipercomprato 2")
+osLevel2 = input.int(-53, "Ipervenduto 2")
+
+// ---------- Filtro tendenza e gestione rischio ----------
+emaLen   = input.int(200, "EMA di tendenza")
+atrLen   = input.int(14, "Periodo ATR")
+slMult   = input.float(1.5, "Stop loss (x ATR)", step=0.1)
+tpMult   = input.float(3.0, "Target (x ATR)", step=0.1)
+soloLong = input.bool(false, "Solo posizioni long")
+usaOpposto = input.bool(true, "Esci anche su incrocio opposto")
+
+// ---------- WaveTrend ----------
+ap  = hlc3
+esa = ta.ema(ap, n1)
+d   = ta.ema(math.abs(ap - esa), n1)
+ci  = (ap - esa) / (0.015 * d)
+wt1 = ta.ema(ci, n2)
+wt2 = ta.sma(wt1, 4)
+
+// ---------- Filtro ----------
+ema200 = ta.ema(close, emaLen)
+atr    = ta.atr(atrLen)
+trendoSu  = close > ema200 and ema200 > ema200[5]
+trendoGiu = close < ema200 and ema200 < ema200[5]
+
+// ---------- Segnali ----------
+// Long: wt1 incrocia al rialzo wt2 partendo da zona di ipervenduto, in trend rialzista
+longSig  = ta.crossover(wt1, wt2)  and wt2 < osLevel2 and trendoSu
+// Short: incrocio al ribasso da zona di ipercomprato, in trend ribassista
+shortSig = ta.crossunder(wt1, wt2) and wt2 > obLevel2 and trendoGiu
+
+if longSig
+    strategy.entry("Long", strategy.long)
+if shortSig and not soloLong
+    strategy.entry("Short", strategy.short)
+
+// ---------- Uscite ----------
+if strategy.position_size > 0
+    strategy.exit("Long exit", "Long", stop=strategy.position_avg_price - slMult*atr,
+         limit=strategy.position_avg_price + tpMult*atr)
+    if usaOpposto and ta.crossunder(wt1, wt2) and wt2 > 0
+        strategy.close("Long", comment="WT opposto")
+if strategy.position_size < 0
+    strategy.exit("Short exit", "Short", stop=strategy.position_avg_price + slMult*atr,
+         limit=strategy.position_avg_price - tpMult*atr)
+    if usaOpposto and ta.crossover(wt1, wt2) and wt2 < 0
+        strategy.close("Short", comment="WT opposto")
+
+// ---------- Grafica ----------
+plot(ema200, "EMA 200", color=color.orange, linewidth=2)
+plotshape(longSig,  "Long",  shape.triangleup,   location.belowbar, color.green, size=size.small)
+plotshape(shortSig, "Short", shape.triangledown, location.abovebar, color.red,   size=size.small)
